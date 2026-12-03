@@ -1,7 +1,7 @@
 # Builds data.json for the Kindle dashboard: date, Portland weather, shared calendar events.
 # Runs inside GitHub Actions on a schedule. Calendar comes from the CAL_ICS_URL secret when set,
 # otherwise from events.json. If a source fails, the previous values are kept.
-import json, os, datetime, urllib.request
+import json, os, re, datetime, urllib.request
 from zoneinfo import ZoneInfo
 PT = ZoneInfo("America/Los_Angeles")
 now = datetime.datetime.now(PT); today = now.date()
@@ -37,7 +37,10 @@ except Exception as e:
     print("weather unreachable:", e)
     D["days"] = [["TODAY" if i == 0 else (today + datetime.timedelta(days=i)).strftime("%a").upper(), "--", "--"] for i in range(5)]
 def clean(t):
-    t = (t or "Busy").strip()
+    # drop emoji and other symbols the Kindle font cannot draw
+    t = (t or "").replace("\U0001F5D1", "Trash ")
+    t = re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]", "", t or "").strip(" !") or "Busy"
+    t = re.sub(r"\s+", " ", t)
     for p in ("Johnathon: ", "Bee: "):
         if t.startswith(p): t = t[len(p):]
     return t
@@ -64,8 +67,10 @@ def load_events():
             out.append((s2, e2, allday, clean(ev["title"])))
     return out
 try:
-    rows = []
+    rows = []; seen = set()
     for s, e, allday, title in sorted(load_events(), key=lambda x: (x[0].date(), not x[2], x[0])):
+        if (s, title.lower()) in seen: continue  # mirrored calendars can hold the same event twice
+        seen.add((s, title.lower()))
         n = (s.date() - today).days
         if n < 0 or n > 4 or e <= now: continue
         lab = "Today" if n == 0 else s.strftime("%a")
